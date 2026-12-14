@@ -67,7 +67,7 @@ Install the Python test extras and run the test suite, lint, and frontend produc
 ```sh
 python -m pip install -e ".[test]"
 python scripts/train_baseline.py
-pytest -v --cov=src --cov-report=term-missing
+python -m pytest -v --cov=src --cov-report=term-missing
 flake8 src tests scripts
 cd frontend
 npm ci

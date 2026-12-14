@@ -40,7 +40,7 @@ jobs:
       - run: pip install -e ".[test]"
       - run: python scripts/train_baseline.py
       - run: flake8 src tests scripts
-      - run: pytest -v --cov=src --cov-report=term-missing
+      - run: python -m pytest -v --cov=src --cov-report=term-missing
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
