@@ -1,0 +1,28 @@
+.env
+.env.*
+!.env.example
+!**/.env.example
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.venv/
+node_modules/
+frontend/dist/
+models/*.joblib
+*.egg-info/
+*.tsbuildinfo
+
+# Operating-system and editor temporary files
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+*.tmp
+
+# Local engineering blueprint; keep it out of the public repository.
+/DataGuard Sentinel — Engineering Specification & Implementation Blueprint.pdf

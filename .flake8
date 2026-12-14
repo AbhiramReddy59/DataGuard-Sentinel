@@ -1,0 +1,4 @@
+[flake8]
+max-line-length = 140
+exclude = .git,.venv,__pycache__,frontend/node_modules,frontend/dist
+ignore = E402
