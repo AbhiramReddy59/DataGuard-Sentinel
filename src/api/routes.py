@@ -19,6 +19,36 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def redacted_fields_for(incident: dict) -> list[str]:
+    if incident.get("gate_triggered") != "GATE_2":
+        return []
+
+    fields = incident.get("redacted_fields") or []
+    summary_prefix = "Detected and handled PII fields: "
+    if not fields and incident.get("summary", "").startswith(summary_prefix):
+        fields = incident["summary"][len(summary_prefix):].split(", ")
+    if not fields:
+        metadata = incident.get("metadata_json", {})
+        if isinstance(metadata, dict):
+            fields = metadata.get("redacted_fields", [])
+    return list(dict.fromkeys(str(field).upper() for field in fields if field))
+
+
+def threat_type_for(incident: dict) -> str:
+    gate = incident.get("gate_triggered")
+    if gate == "GATE_1":
+        return "BLAST_RADIUS_VIOLATION"
+    if gate == "GATE_2":
+        return "PII_SCHEMA_VIOLATION"
+    if gate == "GATE_3":
+        return (
+            "BEHAVIORAL_DRIFT"
+            if incident.get("rule_code") == "ROLLING_DRIFT"
+            else "BEHAVIORAL_ANOMALY"
+        )
+    return incident.get("threat_type", "NOMINAL")
+
+
 @router.post("/proxy/query", response_model=InspectionVerdict)
 async def proxy_query(payload: QueryInspectionRequest, request: Request):
     started = time.perf_counter()
@@ -43,8 +73,10 @@ async def proxy_query(payload: QueryInspectionRequest, request: Request):
             "service_id": payload.service_id.value,
             "gate_triggered": "GATE_1",
             "severity": "CRITICAL",
+            "threat_type": "BLAST_RADIUS_VIOLATION",
             "rule_code": rule_code,
             "summary": detail,
+            "redacted_fields": [],
             "metadata_json": {
                 "target_domain": payload.target_domain,
                 "row_count": payload.row_count,
@@ -77,22 +109,26 @@ async def proxy_query(payload: QueryInspectionRequest, request: Request):
 
     sanitized, redacted, findings = scan_and_redact(payload.sample_payload)
     if findings:
+        redacted_fields = list(dict.fromkeys(findings))
+        summary = f"Detected and handled PII fields: {', '.join(redacted_fields)}"
         gates.append(GateResult(
             gate="PII",
             rule_code="PII_SCHEMA_EXPOSURE",
             severity=IncidentSeverity.warning,
             triggered=True,
-            summary=f"Detected and handled PII fields: {', '.join(sorted(set(findings)))}",
+            summary=summary,
         ))
         incident = {
             "incident_id": uuid4(),
             "service_id": payload.service_id.value,
             "gate_triggered": "GATE_2",
             "severity": "WARNING",
+            "threat_type": "PII_SCHEMA_VIOLATION",
             "rule_code": "PII_SCHEMA_EXPOSURE",
-            "summary": f"Detected and handled PII fields: {', '.join(sorted(set(findings)))}",
+            "summary": summary,
+            "redacted_fields": redacted_fields,
             "metadata_json": {
-                "redacted_fields": sorted(redacted),
+                "redacted_fields": redacted_fields,
                 "target_domain": payload.target_domain,
             },
         }
@@ -125,8 +161,10 @@ async def proxy_query(payload: QueryInspectionRequest, request: Request):
             "service_id": payload.service_id.value,
             "gate_triggered": "GATE_3",
             "severity": anomaly.severity,
+            "threat_type": anomaly.threat_type,
             "rule_code": anomaly.rule_code,
             "summary": anomaly.summary,
+            "redacted_fields": [],
             "metadata_json": {
                 "rows": payload.row_count,
                 "requests_per_min": payload.requests_per_min,
@@ -197,15 +235,26 @@ async def incidents(
         if severity:
             rows = [row for row in rows if row["severity"] == severity.value]
 
+    rows = [dict(row) for row in rows]
+    for row in rows:
+        row["redacted_fields"] = redacted_fields_for(row)
+        row["threat_type"] = threat_type_for(row)
+
     if format.lower() == "csv":
         stream = io.StringIO()
         fieldnames = [
             "incident_id", "detected_at", "service_id", "gate_triggered",
-            "severity", "rule_code", "summary",
+            "severity", "threat_type", "rule_code", "redacted_fields", "summary",
         ]
         writer = csv.DictWriter(stream, fieldnames=fieldnames, extrasaction="ignore")
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows(
+            {
+                **row,
+                "redacted_fields": ", ".join(row["redacted_fields"]) or "None",
+            }
+            for row in rows
+        )
         stream.seek(0)
         return StreamingResponse(
             iter([stream.read()]),
@@ -279,7 +328,9 @@ async def simulate(scenario: str, request: Request):
         service_id = "warehouse_sync_svc"
         domain = "inventory_stock"
         engine = request.app.state.anomaly_engine
-        if service_id not in engine.references:
+        hour = datetime.now(timezone.utc).hour
+        off_hours = hour < 7 or hour >= 20
+        if not engine.has_reference(service_id, off_hours):
             for index in range(12):
                 result = await proxy_query(
                     make_query(

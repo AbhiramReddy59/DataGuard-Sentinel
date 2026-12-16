@@ -48,16 +48,19 @@ class Repository:
                 """
                 INSERT INTO security_incidents (
                     incident_id, detected_at, service_id, gate_triggered,
-                    severity, rule_code, summary, metadata_json
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                    severity, threat_type, rule_code, summary,
+                    redacted_fields, metadata_json
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
                 """,
                 incident["incident_id"],
                 datetime.now(timezone.utc),
                 incident["service_id"],
                 incident["gate_triggered"],
                 incident["severity"],
+                incident["threat_type"],
                 incident["rule_code"],
                 incident["summary"],
+                json.dumps(incident["redacted_fields"]),
                 json.dumps(incident["metadata_json"]),
             )
 
@@ -157,4 +160,11 @@ class Repository:
                     limit,
                     offset,
                 )
-            return [dict(r) for r in rows]
+            incidents = []
+            for row in rows:
+                incident = dict(row)
+                for field in ("metadata_json", "redacted_fields"):
+                    if isinstance(incident[field], str):
+                        incident[field] = json.loads(incident[field])
+                incidents.append(incident)
+            return incidents

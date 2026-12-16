@@ -26,6 +26,7 @@ def test_volume_ceiling_triggers_immediately():
     assert result.triggered
     assert result.severity == "CRITICAL"
     assert result.rule_code == "VOLUME_CEILING"
+    assert result.threat_type == "BEHAVIORAL_ANOMALY"
 
 
 def test_pagination_ceiling_triggers_immediately():
@@ -46,17 +47,25 @@ def test_slow_drift_warning_after_calibration_window():
         baseline_offset = index % 5 - 2
         engine.score(
             "loyalty_api_svc",
-            100 + baseline_offset,
+            100,
             20 + baseline_offset,
             100,
             50,
             False,
         )
     result = None
-    for row_count in range(102, 130):
-        result = engine.score("loyalty_api_svc", row_count, 20, 100, 50, False)
+    for requests_per_min in range(22, 60):
+        result = engine.score(
+            "loyalty_api_svc",
+            100,
+            requests_per_min,
+            100,
+            50,
+            False,
+        )
         if result.rule_code == "ROLLING_DRIFT":
             break
     assert result is not None
     assert result.triggered
     assert result.rule_code == "ROLLING_DRIFT"
+    assert result.threat_type == "BEHAVIORAL_DRIFT"

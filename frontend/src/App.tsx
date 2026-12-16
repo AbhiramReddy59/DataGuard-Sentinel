@@ -12,9 +12,9 @@ const SentinelCore3D = lazy(() => import("./components/SentinelCore3D"));
 
 type CenterTab = "payload" | "topology";
 
-function aestClock(): string {
+function brisbaneClock(): string {
   return new Intl.DateTimeFormat("en-AU", {
-    timeZone: "Australia/Sydney",
+    timeZone: "Australia/Brisbane",
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
@@ -24,7 +24,7 @@ function aestClock(): string {
 
 export default function App() {
   const { telemetry, simulate, simulationPending } = useSentinelTelemetry();
-  const [clock, setClock] = useState(aestClock);
+  const [clock, setClock] = useState(brisbaneClock);
   const [selectedService, setSelectedService] = useState<string | null>(null);
   const [preset, setPreset] = useState<CameraPreset>("Overview");
   const [activeTab, setActiveTab] = useState<CenterTab>("payload");
@@ -48,7 +48,7 @@ export default function App() {
   const newestIncident = telemetry.incidents[0]?.incidentId ?? "";
 
   useEffect(() => {
-    const timer = window.setInterval(() => setClock(aestClock()), 1000);
+    const timer = window.setInterval(() => setClock(brisbaneClock()), 1000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -120,7 +120,7 @@ export default function App() {
                   3D Pipeline Topology
                 </button>
               </div>
-              <span className="view-clock"><span className="status-dot" /> AEST {clock}</span>
+              <span className="view-clock"><span className="status-dot" /> BRISBANE {clock}</span>
             </div>
             <div
               className="view-content"

@@ -9,12 +9,18 @@ interface IncidentTableProps {
 
 function formatTime(timestamp: string): string {
   return new Intl.DateTimeFormat("en-AU", {
-    timeZone: "Australia/Sydney",
+    timeZone: "Australia/Brisbane",
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
     hour12: false,
   }).format(new Date(timestamp));
+}
+
+function redactedFieldsForDisplay(incident: SecurityIncident): string {
+  if (incident.redactedFields.length) return incident.redactedFields.join(", ");
+  const match = incident.summary.match(/Detected and handled PII fields:\s*(.+)$/);
+  return match?.[1] ?? "None";
 }
 
 export default function IncidentTable({
@@ -49,7 +55,7 @@ export default function IncidentTable({
           <thead>
             <tr>
               <th className="expand-col" aria-label="Inspect payload" />
-              <th>Timestamp · AEST</th>
+              <th>Timestamp · Brisbane (AEST)</th>
               <th>Service</th>
               <th>Control gate</th>
               <th>Severity</th>
@@ -87,7 +93,7 @@ export default function IncidentTable({
                         onClick={() => toggleIncident(incident.incidentId)}
                       >
                         {incident.redactedFields.length > 0
-                          ? incident.redactedFields.join(", ")
+                          ? redactedFieldsForDisplay(incident)
                           : incident.summary}
                       </button>
                     </td>
@@ -107,7 +113,12 @@ export default function IncidentTable({
                               summary: incident.summary,
                             }, null, 2)}</pre>
                           </div>
-                          <p>{incident.summary}</p>
+                          <p>
+                            <span className="eyebrow">REDACTED FIELDS</span><br />
+                            {redactedFieldsForDisplay(incident)}
+                            <br /><br />
+                            {incident.summary}
+                          </p>
                         </div>
                       </td>
                     </tr>

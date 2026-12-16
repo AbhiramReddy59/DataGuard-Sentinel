@@ -70,7 +70,7 @@ export function HudOverlay({
         <span className="brand-mark"><Shield size={17} strokeWidth={1.8} /></span>
         <span className="brand-name">DataGuard Sentinel</span>
         <span className={`environment-badge ${isLive ? "live" : "simulation"}`}>
-          <i /> {isLive ? "AEST · LIVE STREAM" : "SIMULATION MODE"}
+          <i /> {isLive ? "BRISBANE · LIVE STREAM" : "SIMULATION MODE"}
         </span>
       </a>
 
@@ -93,7 +93,7 @@ export function HudOverlay({
             <strong><b ref={counters.latency}>0.0</b><small>ms</small></strong>
           </div>
         </div>
-        <span className="header-time" title="Australian Eastern Time">{clock} AEST</span>
+        <span className="header-time" title="Brisbane time (AEST, UTC+10)">{clock} BRISBANE</span>
         <button type="button" className="export-button" onClick={onExport}>
           <ArrowUpRight size={14} />
           <span>Export Audit CSV</span>

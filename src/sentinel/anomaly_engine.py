@@ -12,6 +12,8 @@ from src.sentinel.policy_engine import POLICIES
 
 FEATURE_COUNT = 5
 DRIFT_WINDOW_SIZE = 10
+# Floors match nominal simulator jitter so a small calibration window does not overfire.
+DRIFT_STD_FLOORS = np.array([8.5, 1.8, 23.5, 6.0])
 
 
 @dataclass
@@ -21,6 +23,7 @@ class AnomalyResult:
     rule_code: str | None
     summary: str
     triggered: bool
+    threat_type: str
 
 
 class AnomalyEngine:
@@ -28,16 +31,19 @@ class AnomalyEngine:
         self.scaler: StandardScaler | None = None
         self.model: IsolationForest | None = None
         self.decision_threshold: float | None = None
-        self.baselines: dict[str, deque[tuple[float, np.ndarray]]] = defaultdict(
-            lambda: deque(maxlen=1800)
+        self.baselines: dict[tuple[str, bool], deque[tuple[float, np.ndarray]]] = (
+            defaultdict(lambda: deque(maxlen=1800))
         )
-        self.references: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        self.references: dict[
+            tuple[str, bool], tuple[np.ndarray, np.ndarray]
+        ] = {}
         if artifact_path:
             try:
                 artifact = load(artifact_path)
                 self.scaler = artifact["scaler"]
                 self.model = artifact["model"]
                 self.decision_threshold = artifact["decision_threshold"]
+                self.references = artifact.get("drift_references", {})
             except (FileNotFoundError, OSError, KeyError):
                 self.fit_fallback()
 
@@ -67,6 +73,7 @@ class AnomalyEngine:
                 "scaler": self.scaler,
                 "model": self.model,
                 "decision_threshold": self.decision_threshold,
+                "drift_references": self.references,
             },
             artifact_path,
         )
@@ -86,34 +93,41 @@ class AnomalyEngine:
                 rule_code="VOLUME_CEILING",
                 summary="Deterministic row or pagination ceiling exceeded",
                 triggered=True,
+                threat_type="BEHAVIORAL_ANOMALY",
             )
 
         now = time()
-        window = self.baselines[service_id]
+        regime = (service_id, off_hours)
+        window = self.baselines[regime]
         cutoff = now - 3600
         while window and window[0][0] < cutoff:
             window.popleft()
-        reference = self.references.get(service_id)
+        reference = self.references.get(regime)
         if reference is None:
             window.append((now, vector[0]))
             if len(window) >= 10:
                 baseline = np.vstack([item[1] for item in window])
-                self.references[service_id] = (
-                    baseline.mean(axis=0),
-                    baseline.std(axis=0),
+                scale = 0.28 if off_hours else 1.0
+                self.references[regime] = (
+                    baseline[:, :4].mean(axis=0),
+                    np.maximum(
+                        baseline[:, :4].std(axis=0),
+                        DRIFT_STD_FLOORS * scale,
+                    ),
                 )
         else:
             means, stds = reference
             window.append((now, vector[0]))
             recent = np.vstack([item[1] for item in list(window)[-DRIFT_WINDOW_SIZE:]])
-            deviations = np.abs(recent.mean(axis=0) - means)
-            if np.any(deviations > 8 * np.maximum(stds, 1e-9)):
+            deviations = np.abs(recent[:, :4].mean(axis=0) - means)
+            if np.any(deviations > 8 * stds):
                 drift_result = AnomalyResult(
-                    score=float(np.max(deviations / np.maximum(stds, 1e-9))),
+                    score=float(np.max(deviations / stds)),
                     severity="WARNING",
                     rule_code="ROLLING_DRIFT",
                     summary="A behavioral feature exceeded the per-service 8-sigma drift gate",
                     triggered=True,
+                    threat_type="BEHAVIORAL_DRIFT",
                 )
                 return drift_result
 
@@ -127,21 +141,31 @@ class AnomalyEngine:
                 rule_code="ISOLATION_FOREST",
                 summary="The multivariate behavioral vector differs from the calibrated baseline",
                 triggered=True,
+                threat_type="BEHAVIORAL_ANOMALY",
             )
         return AnomalyResult(score=score, severity="NOMINAL", rule_code=None,
-                             summary="Behavior within calibrated range", triggered=False)
+                             summary="Behavior within calibrated range", triggered=False,
+                             threat_type="NOMINAL")
 
     def reset_baselines(self) -> None:
         self.baselines.clear()
-        self.references.clear()
+
+    def has_reference(self, service_id: str, off_hours: bool) -> bool:
+        return (service_id, off_hours) in self.references
 
     def _ensure_model(self) -> None:
         if self.scaler is None or self.model is None or self.decision_threshold is None:
             self.fit_fallback()
 
-    def fit_baseline(self, vectors: np.ndarray) -> None:
+    def fit_baseline(
+        self,
+        vectors: np.ndarray,
+        service_ids: np.ndarray | None = None,
+    ) -> None:
         if vectors.shape[1] != FEATURE_COUNT:
             raise ValueError("baseline must contain five behavioral features")
+        if service_ids is not None and service_ids.shape != (vectors.shape[0],):
+            raise ValueError("service_ids must contain one entry per baseline vector")
         self.scaler = StandardScaler().fit(vectors)
         self.model = IsolationForest(
             contamination=0.01,
@@ -151,6 +175,23 @@ class AnomalyEngine:
         self.decision_threshold = float(
             self.model.decision_function(self.scaler.transform(vectors)).min()
         )
+        self.references.clear()
+        if service_ids is None:
+            return
+        off_hours = vectors[:, 4].astype(bool)
+        for service_id in np.unique(service_ids):
+            for regime in (False, True):
+                samples = vectors[
+                    (service_ids == service_id) & (off_hours == regime),
+                    :4,
+                ]
+                if samples.size == 0:
+                    continue
+                scale = 0.28 if regime else 1.0
+                self.references[(str(service_id), regime)] = (
+                    samples.mean(axis=0),
+                    np.maximum(samples.std(axis=0), DRIFT_STD_FLOORS * scale),
+                )
 
     def score_batch(self, vectors: np.ndarray) -> np.ndarray:
         self._ensure_model()

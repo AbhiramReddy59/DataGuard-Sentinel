@@ -69,6 +69,7 @@ class Incident(BaseModel):
     service_id: str
     gate_triggered: str
     severity: IncidentSeverity
+    threat_type: str
     rule_code: str
     summary: str
     metadata_json: dict[str, Any]

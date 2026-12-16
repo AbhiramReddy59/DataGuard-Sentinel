@@ -35,7 +35,9 @@ interface ApiIncident {
   gate_triggered: string;
   severity: "WARNING" | "CRITICAL";
   rule_code: string;
+  threat_type?: ThreatState;
   summary: string;
+  redacted_fields?: string[];
   metadata_json?: Record<string, unknown>;
 }
 
@@ -51,19 +53,33 @@ const threatFromRule = (rule: string): ThreatState => {
   if (rule.includes("CROSS_DOMAIN") || rule.includes("BOUNDARY")) {
     return "BLAST_RADIUS_VIOLATION";
   }
-  if (rule.includes("VOLUME") || rule.includes("SCRAPE")) {
-    return "BULK_SCRAPE_BURST";
-  }
   if (rule.includes("DRIFT")) return "BEHAVIORAL_DRIFT";
+  if (rule.includes("VOLUME") || rule.includes("ISOLATION_FOREST")) {
+    return "BEHAVIORAL_ANOMALY";
+  }
+  if (rule.includes("SCRAPE")) return "BULK_SCRAPE_BURST";
   return "NOMINAL";
 };
 
+const threatFromIncident = (incident: ApiIncident): ThreatState => {
+  if (incident.gate_triggered === "GATE_3") {
+    return incident.rule_code === "ROLLING_DRIFT"
+      ? "BEHAVIORAL_DRIFT"
+      : "BEHAVIORAL_ANOMALY";
+  }
+  return incident.threat_type ?? threatFromRule(incident.rule_code);
+};
+
 const fieldsFromIncident = (incident: ApiIncident): string[] => {
-  const metadata = incident.metadata_json;
-  if (!metadata) return [];
-  const fields = metadata.redacted_fields;
-  return Array.isArray(fields) && fields.every((field) => typeof field === "string")
-    ? fields
+  const fields = incident.redacted_fields;
+  if (Array.isArray(fields) && fields.every((field) => typeof field === "string") && fields.length) {
+    return fields;
+  }
+  const match = incident.summary.match(/Detected and handled PII fields:\s*(.+)$/);
+  if (match) return match[1].split(",").map((field) => field.trim()).filter(Boolean);
+  const metadataFields = incident.metadata_json?.redacted_fields;
+  return Array.isArray(metadataFields) && metadataFields.every((field) => typeof field === "string")
+    ? metadataFields.map((field) => field.toUpperCase())
     : [];
 };
 
@@ -117,7 +133,7 @@ export async function fetchIncidents(signal?: AbortSignal): Promise<SecurityInci
       ?? incident.service_id,
     gate: incident.gate_triggered,
     severity: incident.severity,
-    threat: threatFromRule(incident.rule_code),
+    threat: threatFromIncident(incident),
     redactedFields: fieldsFromIncident(incident),
     summary: incident.summary,
   }));
@@ -137,6 +153,11 @@ export async function exportIncidentsCsv(
   incidents: SecurityIncident[],
 ): Promise<void> {
   const escape = (value: string) => `"${value.replaceAll('"', '""')}"`;
+  const redactedFieldsForCsv = (incident: SecurityIncident) => {
+    if (incident.redactedFields.length) return incident.redactedFields.join(", ");
+    const match = incident.summary.match(/Detected and handled PII fields:\s*(.+)$/);
+    return match?.[1] ?? "None";
+  };
   const rows = [
     ["Timestamp", "Service ID", "Gate", "Severity", "Threat", "Redacted fields", "Summary"],
     ...incidents.map((incident) => [
@@ -145,7 +166,7 @@ export async function exportIncidentsCsv(
       incident.gate,
       incident.severity,
       incident.threat,
-      incident.redactedFields.join("; "),
+      redactedFieldsForCsv(incident),
       incident.summary,
     ]),
   ];
@@ -154,6 +175,8 @@ export async function exportIncidentsCsv(
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = `dataguard-compliance-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(anchor);
   anchor.click();
-  URL.revokeObjectURL(url);
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

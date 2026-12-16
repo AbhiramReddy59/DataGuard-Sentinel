@@ -1,4 +1,6 @@
 from fastapi.testclient import TestClient
+import csv
+import io
 
 from src.api.main import app
 
@@ -58,6 +60,7 @@ def test_pii_simulation_returns_sanitized_payload_and_audit_event():
     with TestClient(app) as client:
         response = client.post("/api/v1/simulate/PII_SCHEMA_LEAK")
         incidents = client.get("/api/v1/incidents").json()["items"]
+        csv_response = client.get("/api/v1/incidents?format=csv")
 
     assert response.status_code == 200
     result = response.json()["result"]
@@ -69,9 +72,19 @@ def test_pii_simulation_returns_sanitized_payload_and_audit_event():
         incident for incident in incidents
         if incident["gate_triggered"] == "GATE_2"
     ]
+    pii_incident = next(
+        incident for incident in gate_two_incidents
+        if incident["redacted_fields"] == ["DOB", "ADDRESS"]
+    )
+    assert pii_incident["metadata_json"]["redacted_fields"] == ["DOB", "ADDRESS"]
+    assert pii_incident["threat_type"] == "PII_SCHEMA_VIOLATION"
+    csv_incidents = list(csv.DictReader(io.StringIO(csv_response.text)))
     assert any(
-        set(incident["metadata_json"]["redacted_fields"]) == {"dob", "address"}
-        for incident in gate_two_incidents
+        (
+            incident["redacted_fields"],
+            incident["threat_type"],
+        ) == ("DOB, ADDRESS", "PII_SCHEMA_VIOLATION")
+        for incident in csv_incidents
     )
 
 
@@ -87,27 +100,70 @@ def test_lateral_simulation_returns_problem_details_and_gate_one_audit():
         incident for incident in incidents
         if incident["gate_triggered"] == "GATE_1"
     ]
-    assert any(
-        incident["rule_code"] == "CROSS_DOMAIN_FORBIDDEN"
-        for incident in gate_one_incidents
+    cross_domain_incidents = [
+        incident for incident in gate_one_incidents
+        if incident["rule_code"] == "CROSS_DOMAIN_FORBIDDEN"
+    ]
+    assert cross_domain_incidents
+    assert all(
+        incident["threat_type"] == "BLAST_RADIUS_VIOLATION"
+        for incident in cross_domain_incidents
+    )
+    assert all(
+        incident["redacted_fields"] == []
+        for incident in cross_domain_incidents
     )
 
 
 def test_bulk_scrape_simulation_crosses_volume_gate():
     with TestClient(app) as client:
         response = client.post("/api/v1/simulate/BULK_SCRAPE_BURST")
+        incidents = client.get("/api/v1/incidents").json()["items"]
+        csv_response = client.get("/api/v1/incidents?format=csv")
 
     result = response.json()["result"]
     assert result["status"] == "BLOCKED"
     assert any(gate["rule_code"] == "VOLUME_CEILING" for gate in result["gates"])
+    gate_three_incidents = [
+        incident for incident in incidents
+        if (
+            incident["gate_triggered"],
+            incident["rule_code"],
+        ) == ("GATE_3", "VOLUME_CEILING")
+    ]
+    assert gate_three_incidents
+    assert all(
+        incident["threat_type"] == "BEHAVIORAL_ANOMALY"
+        for incident in gate_three_incidents
+    )
+    csv_incidents = list(csv.DictReader(io.StringIO(csv_response.text)))
+    assert any(
+        (
+            incident["rule_code"],
+            incident["threat_type"],
+        ) == ("VOLUME_CEILING", "BEHAVIORAL_ANOMALY")
+        for incident in csv_incidents
+    )
 
 
 def test_low_and_slow_simulation_crosses_rolling_drift_gate():
     with TestClient(app) as client:
         response = client.post("/api/v1/simulate/LOW_AND_SLOW_EXFIL")
+        incidents = client.get("/api/v1/incidents").json()["items"]
 
     result = response.json()["result"]
     assert any(gate["rule_code"] == "ROLLING_DRIFT" for gate in result["gates"])
+    gate_three_incidents = [
+        incident for incident in incidents
+        if incident["gate_triggered"] == "GATE_3"
+    ]
+    assert gate_three_incidents
+    assert all(incident["redacted_fields"] == [] for incident in gate_three_incidents)
+    assert all(
+        incident["threat_type"] == "BEHAVIORAL_DRIFT"
+        for incident in gate_three_incidents
+        if incident["rule_code"] == "ROLLING_DRIFT"
+    )
 
 
 def test_frontend_origin_is_allowed_for_api_polling():

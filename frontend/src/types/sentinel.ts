@@ -1,6 +1,7 @@
 export type ServiceState = "NOMINAL" | "MASKED" | "BLOCKED";
 export type ThreatState =
   | "NOMINAL"
+  | "BEHAVIORAL_ANOMALY"
   | "BEHAVIORAL_DRIFT"
   | "PII_SCHEMA_VIOLATION"
   | "BLAST_RADIUS_VIOLATION"

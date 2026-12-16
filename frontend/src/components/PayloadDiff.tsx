@@ -93,8 +93,14 @@ function AnomalyChart({
           {threat === "BEHAVIORAL_DRIFT" ? "DRIFT REVIEW" : "WITHIN BASELINE"}
         </strong>
       </div>
-      <div className="model-footnote">
-        {connection === "LIVE" ? "Live telemetry sample" : "Illustrative demo sample"}
+      <div className="model-footer">
+        <div className="model-footnote">
+          {connection === "LIVE" ? "Live telemetry sample" : "Illustrative demo sample"}
+        </div>
+        <div className="policy-decision">
+          <span className="status-dot" />
+          <span>POLICY DECISION <strong>ALLOW WITH REDACTION</strong></span>
+        </div>
       </div>
     </section>
   );
@@ -149,21 +155,22 @@ export default function PayloadDiff({
             </section>
           </div>
 
-          <div className="redaction-summary">
-            <LockKeyhole size={14} />
-            <span><strong>{payloadDiff ? changedFields.length : 2} fields minimised</strong> before egress</span>
-            <span className="redaction-fields">
-              {(payloadDiff ? changedFields : ["dob", "address"]).map((field) => (
-                <code key={field}>{field}</code>
-              ))}
-            </span>
-          </div>
         </div>
         <AnomalyChart service={service} threat={threat} connection={connection} />
       </div>
       <div className="payload-foot">
-        <span>{payloadDiff ? "LIVE SCENARIO PAYLOAD · GATE RESULT" : "ILLUSTRATIVE PAYLOAD · SYNTHETIC RECORD"}</span>
-        <span><span className="status-dot" /> POLICY DECISION <strong>ALLOW WITH REDACTION</strong></span>
+        <div className="redaction-summary">
+          <LockKeyhole size={14} />
+          <span><strong>{payloadDiff ? changedFields.length : 2} fields minimised</strong> before egress</span>
+          <span className="redaction-fields">
+            {(payloadDiff ? changedFields : ["dob", "address"]).map((field) => (
+              <code key={field}>{field}</code>
+            ))}
+          </span>
+        </div>
+        <span className="payload-sample-caption">
+          {payloadDiff ? "LIVE INSPECTION · GATE RESULT" : "SYNTHETIC SCHEMA SAMPLE"}
+        </span>
       </div>
     </div>
   );
